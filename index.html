@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>图片层级 · 极简描述</title>
+<style>
+  :root { --bg:#0d1117; --panel:#161b22; --line:#30363d; --fg:#e6edf3; --dim:#8b949e; --acc:#4f7cff; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:14px/1.6 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif; }
+  .wrap { display:grid; grid-template-columns: 380px 1fr; height:100vh; }
+  .left { border-right:1px solid var(--line); display:flex; flex-direction:column; padding:14px; gap:10px; }
+  h1 { font-size:15px; margin:0; }
+  .tip { color:var(--dim); font-size:12px; }
+  textarea { flex:1; background:#0b0f14; color:#c9d1d9; border:1px solid var(--line); border-radius:8px;
+    padding:12px; font:13px/1.7 ui-monospace,Menlo,Consolas,monospace; resize:none; tab-size:2; }
+  .tabs { display:flex; gap:6px; }
+  button { font:inherit; color:var(--fg); background:#21262d; border:1px solid var(--line); border-radius:6px; padding:5px 12px; cursor:pointer; }
+  button.on { background:var(--acc); border-color:var(--acc); color:#fff; }
+  .right { overflow:auto; padding:18px 22px; }
+
+  /* 层级视图 */
+  ul { list-style:none; margin:0; padding-left:22px; border-left:1px dashed var(--line); }
+  #tree > ul { padding-left:0; border-left:0; }
+  li { margin:8px 0; }
+  .node { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+  .node img { width:56px; height:56px; object-fit:cover; border-radius:6px; border:1px solid var(--line); }
+  .node b { font-weight:600; }
+  .node i { font-style:normal; font-size:12px; color:var(--dim); background:var(--panel);
+    border:1px solid var(--line); border-radius:999px; padding:1px 8px; }
+  .node i em { font-style:normal; color:var(--fg); margin-left:4px; }
+
+  /* 堆叠视图 */
+  #stack { display:none; height:100%; perspective:1400px; cursor:grab; overflow:hidden; }
+  #world { position:absolute; left:50%; top:50%; width:0; height:0; transform-style:preserve-3d; }
+  #world img { position:absolute; width:220px; border-radius:8px; border:2px solid var(--acc);
+    box-shadow:0 10px 30px rgba(0,0,0,.55); }
+  #world span { position:absolute; left:-110px; width:220px; text-align:center; font-size:12px;
+    color:var(--dim); text-shadow:0 1px 3px #000; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="left">
+    <h1>描述文件（改这里，右侧实时更新）</h1>
+    <div class="tip">缩进 = 层级　·　带扩展名 = 图片　·　<code>键=值</code> = 信息</div>
+    <textarea id="src" spellcheck="false"></textarea>
+    <div class="tabs">
+      <button data-v="tree" class="on">层级</button>
+      <button data-v="stack">堆叠</button>
+      <span id="stat" class="tip" style="margin-left:auto"></span>
+    </div>
+  </div>
+  <div class="right">
+    <div id="tree"></div>
+    <div id="stack"><div id="world"></div></div>
+  </div>
+</div>
+
+<script>
+// ---------- 1. 解析：缩进=层级，图片=带扩展名的词，其余 key=value ----------
+function parse(txt) {
+  const root = { kids: [] }, stack = [root];
+  for (const line of txt.split('\n')) {
+    if (!line.trim() || line.trim().startsWith('#')) continue;
+    const depth = line.match(/^ */)[0].length / 2;
+    const t = line.trim().split(/\s+/);
+    const n = { name: t[0], img: null, info: {}, kids: [] };
+    for (const w of t.slice(1)) {
+      const m = w.match(/^(\S+?)=(.*)$/);
+      if (m) n.info[m[1]] = m[2];
+      else if (/\.(jpe?g|png|webp|gif|avif)$/i.test(w)) n.img = w;
+      else n.name += ' ' + w;
+    }
+    stack.length = depth + 1;
+    stack[depth].kids.push(n);
+    stack.push(n);
+  }
+  return root;
+}
+
+// ---------- 2. 层级视图 ----------
+const row = (n) => `<li><div class="node">
+    ${n.img ? `<img src="${n.img}">` : ''}<b>${n.name}</b>
+    ${Object.entries(n.info).map(([k, v]) => `<i>${k}<em>${v}</em></i>`).join('')}
+  </div>${n.kids.length ? `<ul>${n.kids.map(row).join('')}</ul>` : ''}</li>`;
+
+// ---------- 3. 堆叠视图：层级 = Z 轴深度，同层横向展开 ----------
+const flat = (n, d = 0, out = []) => { n.img && out.push({ ...n, d }); n.kids.forEach((k) => flat(k, d + 1, out)); return out; };
+
+let rot = { x: -16, y: 28 };
+function drawStack(root) {
+  const byDepth = {};
+  flat(root).forEach((n) => (byDepth[n.d] ||= []).push(n));
+  let html = '';
+  for (const d in byDepth) {
+    const row = byDepth[d], z = -d * 150, y = -d * 70, w = Math.min(220, 1500 / row.length);
+    row.forEach((n, i) => {
+      const x = (i - (row.length - 1) / 2) * (w + 24);
+      html += `<img src="${n.img}" style="width:${w}px;transform:translate(-50%,-50%) translate3d(${x}px,${y}px,${z}px)">
+        <span style="width:${w}px;left:${-w / 2}px;transform:translate(-50%,-50%) translate3d(${x}px,${y + w / 2 + 18}px,${z}px)">${n.name}</span>`;
+    });
+  }
+  document.getElementById('world').innerHTML = html;
+  document.getElementById('world').style.transform = `rotateX(${rot.x}deg) rotateY(${rot.y}deg)`;
+}
+
+// ---------- 4. 驱动 ----------
+let view = 'tree';
+function render() {
+  const root = parse(document.getElementById('src').value);
+  document.getElementById('tree').innerHTML = `<ul>${root.kids.map(row).join('')}</ul>`;
+  drawStack(root);
+  const imgs = flat(root);
+  document.getElementById('stat').textContent = `${imgs.length} 张图 · ${Math.max(...imgs.map((n) => n.d)) + 1} 层`;
+}
+document.getElementById('src').addEventListener('input', render);
+document.querySelectorAll('[data-v]').forEach((b) => b.addEventListener('click', () => {
+  view = b.dataset.v;
+  document.querySelectorAll('[data-v]').forEach((x) => x.classList.toggle('on', x === b));
+  document.getElementById('tree').style.display = view === 'tree' ? 'block' : 'none';
+  document.getElementById('stack').style.display = view === 'stack' ? 'block' : 'none';
+}));
+
+// 拖动旋转
+const st = document.getElementById('stack');
+let drag = null;
+st.addEventListener('pointerdown', (e) => { drag = { x: e.clientX, y: e.clientY, ...rot }; st.setPointerCapture(e.pointerId); });
+st.addEventListener('pointermove', (e) => {
+  if (!drag) return;
+  rot = { y: drag.y + (e.clientX - drag.x) * 0.3, x: drag.x - (e.clientY - drag.y) * 0.3 };
+  drawStack(parse(document.getElementById('src').value));
+});
+st.addEventListener('pointerup', () => { drag = null; });
+
+document.getElementById('src').value = `# 缩进 = 层级　带扩展名 = 图片　键=值 = 信息
+主图 img/main.jpg 价格=129 销量=2.3万 尺寸=800x800
+  SKU img/sku-white.jpg 颜色=白色 库存=120
+  SKU img/sku-black.jpg 颜色=黑色 库存=8
+  细节 img/detail-stitch.jpg 材质=头层牛皮
+  细节 img/detail-sole.jpg 工艺=硫化
+  场景 img/scene-outdoor.jpg
+  场景 img/scene-indoor.jpg
+  买家秀 img/review-1.jpg 评分=5
+  买家秀 img/review-2.jpg 评分=4
+  规格 img/spec-size.jpg`;
+render();
+</script>
+</body>
+</html>

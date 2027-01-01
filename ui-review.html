@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>UI 遮挡层级审阅</title>
+<style>
+  :root {
+    --bg: #0f1216; --panel: #171b21; --line: #262c35; --fg: #e6e9ee;
+    --dim: #8b94a3; --accent: #4f7cff; --warn: #ffb020; --ok: #3ecf8e;
+    --l0: #ff4c3c; --l1: #ffc83c; --l2: #50e678; --l3: #3cc8ff;
+    --l4: #e678ff; --l5: #ff8c3c; --l6: #8cffdc; --l7: #c8c8c8;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg);
+    font: 13px/1.5 -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; }
+  header { padding: 12px 18px; border-bottom: 1px solid var(--line);
+    display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+  h1 { margin: 0; font-size: 15px; font-weight: 600; }
+  .hint { color: var(--dim); font-size: 12px; }
+  select, button { background: var(--panel); color: var(--fg);
+    border: 1px solid var(--line); border-radius: 6px; padding: 5px 10px; font: inherit; cursor: pointer; }
+  button:hover { border-color: var(--accent); }
+  .wrap { display: grid; grid-template-columns: minmax(280px, 340px) minmax(300px, 420px) 1fr;
+    gap: 0; height: calc(100vh - 52px); }
+  .left { border-right: 1px solid var(--line); overflow: auto; padding: 14px; }
+  .mid { border-right: 1px solid var(--line); overflow: auto; padding: 14px; }
+  .right { overflow: auto; padding: 14px; }
+  h2 { font-size: 12px; font-weight: 600; color: var(--dim); margin: 0 0 8px;
+    text-transform: uppercase; letter-spacing: .06em; }
+  .stage { position: relative; background: #0a0d10; border: 1px solid var(--line);
+    border-radius: 8px; overflow: hidden; }
+  .stage img { display: block; width: 100%; height: auto; max-height: calc(100vh - 210px);
+    object-fit: contain; }
+  .stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; cursor: crosshair; }
+  .legend { display: flex; gap: 6px; flex-wrap: wrap; margin: 8px 0 14px; }
+  .lg { display: inline-flex; align-items: center; gap: 5px; padding: 3px 8px;
+    border: 1px solid var(--line); border-radius: 999px; font-size: 11px; cursor: pointer; }
+  .lg:hover { border-color: var(--accent); }
+  .lg i { width: 9px; height: 9px; border-radius: 2px; display: inline-block; }
+  table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  th, td { text-align: left; padding: 5px 6px; border-bottom: 1px solid var(--line); }
+  th { color: var(--dim); font-weight: 500; }
+  tr.el { cursor: pointer; }
+  tr.el:hover, tr.el.on { background: #1e2530; }
+  .tag { display: inline-block; padding: 1px 6px; border-radius: 4px; font-size: 10px;
+    background: #232a35; color: var(--dim); }
+  .tag.container { background: #2a2010; color: var(--warn); }
+  .tag.fab { background: #10281c; color: var(--ok); }
+  .why { color: var(--dim); font-size: 11px; }
+  .stack { display: flex; flex-direction: column-reverse; gap: 4px; margin-top: 6px; }
+  .layer { display: flex; align-items: center; gap: 8px; padding: 6px 8px;
+    border: 1px solid var(--line); border-radius: 6px; background: var(--panel); }
+  .layer .n { font-weight: 600; min-width: 34px; }
+  .layer .items { color: var(--dim); font-size: 11px; }
+  .note { color: var(--dim); font-size: 11px; margin-top: 10px; line-height: 1.6; }
+  .empty { color: var(--dim); padding: 20px 0; text-align: center; }
+</style>
+</head>
+<body>
+<header>
+  <h1>UI 遮挡层级审阅</h1>
+  <select id="pick"></select>
+  <label class="hint"><input type="checkbox" id="showArrows" checked> 显示遮挡箭头</label>
+  <label class="hint"><input type="checkbox" id="showBoxes" checked> 显示元素框</label>
+  <label class="hint"><input type="checkbox" id="showDropped"> 显示已剔除的空白区域</label>
+  <span class="hint" id="stat"></span>
+</header>
+
+<div class="wrap">
+  <div class="left">
+    <h2>按层级堆叠（上 = 浮在最上层）</h2>
+    <div class="stack" id="stack"></div>
+    <div class="note">
+      层级由三类像素证据推出：<b>边界截断</b>、<b>阴影渐变</b>、<b>悬浮件圆形度</b>。<br>
+      点击任一行可在右图高亮对应元素。
+    </div>
+
+  </div>
+
+  <div class="mid">
+    <h2>原图 + 检测结果（悬停查看元素）</h2>
+    <div class="stage" id="stage">
+      <img id="src" alt="">
+      <canvas id="cv"></canvas>
+    </div>
+    <div class="legend" id="legend"></div>
+  </div>
+
+  <div class="right">
+    <h2>元素清单</h2>
+    <table id="els"><thead><tr><th>层</th><th>#</th><th>类型</th><th>尺寸</th><th>位置</th><th>净胜</th></tr></thead><tbody></tbody></table>
+
+    <h2 style="margin-top:18px">遮挡关系证据</h2>
+    <table id="rels"><thead><tr><th>上层</th><th>下层</th><th>依据</th></tr></thead><tbody></tbody></table>
+
+    <h2 style="margin-top:18px">已剔除的空白区域</h2>
+    <table id="drops"><thead><tr><th>类型</th><th>尺寸</th><th>位置</th><th>剔除依据</th></tr></thead><tbody></tbody></table>
+  </div>
+</div>
+
+<script>
+const PAL = ['#ff4c3c','#ffc83c','#50e678','#3cc8ff','#e678ff','#ff8c3c','#8cffdc','#c8c8c8'];
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+
+let DATA = null, SHOTS = [], hover = null, hoverDrop = null;
+
+// 打包时注入：SHOTS = [{name, json, img}]
+window.__SHOTS = window.__SHOTS || [];
+
+async function boot() {
+  SHOTS = window.__SHOTS;
+  const sel = $('#pick');
+  sel.innerHTML = SHOTS.map((s, i) => `<option value="${i}">${esc(s.name)}</option>`).join('');
+  sel.onchange = () => load(+sel.value);
+  $('#showArrows').onchange = draw;
+  $('#showBoxes').onchange = draw;
+  $('#showDropped').onchange = draw;
+  if (SHOTS.length) load(0);
+}
+
+function load(i) {
+  DATA = SHOTS[i].json;
+  $('#src').src = SHOTS[i].img;
+  $('#src').onload = () => { sizeCanvas(); draw(); };
+  render();
+}
+
+function sizeCanvas() {
+  const cv = $('#cv'), im = $('#src');
+  cv.width = im.clientWidth; cv.height = im.clientHeight;
+}
+
+function render() {
+  const els = DATA.elements, W = DATA.size[0], H = DATA.size[1];
+  const drops = DATA.dropped || [];
+  const maxL = els.length ? Math.max(...els.map(e => e.level)) : 0;
+  $('#stat').textContent = `${els.length} 元素 · ${maxL + 1} 层 · ${DATA.relations.length} 条遮挡关系 · 剔除空白 ${drops.length} 个`;
+
+  // 堆叠视图
+  const byL = {};
+  els.forEach(e => (byL[e.level] = byL[e.level] || []).push(e));
+  $('#stack').innerHTML = Object.keys(byL).map(Number).sort((a, b) => a - b).map(L => {
+    const items = byL[L];
+    const hasC = items.some(e => e.src === 'container');
+    const hasF = items.some(e => e.src === 'fab');
+    const kind = hasC ? '容器/弹窗' : hasF ? '悬浮件' : items.length > 3 ? '内容' : '控件';
+    return `<div class="layer" data-l="${L}">
+      <span class="n" style="color:${PAL[L % PAL.length]}">L${L}</span>
+      <span class="items">${items.length} 个 · ${kind} · ${items.slice(0, 4).map(e => '#' + e.id).join(' ')}${items.length > 4 ? ' …' : ''}</span>
+    </div>`;
+  }).join('');
+
+  // 关系表
+  const byId = Object.fromEntries(els.map(e => [e.id, e]));
+  $('#rels tbody').innerHTML = DATA.relations.length ? DATA.relations.map(r => `
+    <tr class="el" data-a="${r.upper}" data-b="${r.lower}">
+      <td style="color:${PAL[byId[r.upper].level % PAL.length]}">#${r.upper}</td>
+      <td style="color:${PAL[byId[r.lower].level % PAL.length]}">#${r.lower}</td>
+      <td class="why">${esc(r.why.join('；'))}</td>
+    </tr>`).join('') : '<tr><td colspan="3" class="empty">未检出强遮挡关系</td></tr>';
+
+  // 元素表
+  $('#els tbody').innerHTML = els.map(e => `
+    <tr class="el" data-id="${e.id}">
+      <td style="color:${PAL[e.level % PAL.length]}">L${e.level}</td>
+      <td>#${e.id}</td>
+      <td><span class="tag ${e.src}">${e.src}</span></td>
+      <td>${e.w}×${e.h}</td>
+      <td>(${e.box[0]},${e.box[1]})</td>
+      <td>${e.net > 0 ? '+' : ''}${e.net}</td>
+    </tr>`).join('');
+
+  // 图例
+  $('#legend').innerHTML = els.slice().sort((a, b) => b.level - a.level).slice(0, 12).map(e =>
+    `<span class="lg" data-id="${e.id}"><i style="background:${PAL[e.level % PAL.length]}"></i>#${e.id} ${e.src} L${e.level}</span>`).join('');
+
+  // 剔除表
+  $('#drops tbody').innerHTML = drops.length ? drops.map(d => `
+    <tr class="el drop" data-box="${d.box.join(',')}">
+      <td><span class="tag ${d.src}">${d.src}</span></td>
+      <td>${d.box[2]}×${d.box[3]}</td>
+      <td>(${d.box[0]},${d.box[1]})</td>
+      <td class="why">${esc(d.why.join('；'))}</td>
+    </tr>`).join('') : '<tr><td colspan="4" class="empty">无</td></tr>';
+  document.querySelectorAll('#drops tr[data-box]').forEach(n => {
+    n.onmouseenter = () => { hoverDrop = n.dataset.box.split(',').map(Number); draw(); };
+    n.onmouseleave = () => { hoverDrop = null; draw(); };
+  });
+
+  // 联动
+  document.querySelectorAll('[data-id]').forEach(n => n.onmouseenter = () => { hover = +n.dataset.id; draw(); mark(); });
+  document.querySelectorAll('[data-id]').forEach(n => n.onmouseleave = () => { hover = null; draw(); mark(); });
+  document.querySelectorAll('#rels tr[data-a]').forEach(n => {
+    n.onmouseenter = () => { hover = [+n.dataset.a, +n.dataset.b]; draw(); mark(); };
+    n.onmouseleave = () => { hover = null; draw(); mark(); };
+  });
+  $('#stack').querySelectorAll('.layer').forEach(n => n.onclick = () => {
+    hover = byL[+n.dataset.l].map(e => e.id); draw();
+  });
+
+  // 画布悬停
+  const cv = $('#cv');
+  cv.onmousemove = (ev) => {
+    const r = cv.getBoundingClientRect();
+    const x = (ev.clientX - r.left) / r.width * W, y = (ev.clientY - r.top) / r.height * H;
+    const hit = els.find(e => x >= e.box[0] && x <= e.box[0] + e.w && y >= e.box[1] && y <= e.box[1] + e.h);
+    const nh = hit ? hit.id : null;
+    if (nh !== (Array.isArray(hover) ? hover[0] : hover)) { hover = nh; draw(); mark(); }
+  };
+  cv.onmouseleave = () => { hover = null; draw(); mark(); };
+  draw();
+}
+
+function mark() {
+  const ids = hover == null ? [] : (Array.isArray(hover) ? hover : [hover]);
+  document.querySelectorAll('#els tr[data-id]').forEach(n =>
+    n.classList.toggle('on', ids.includes(+n.dataset.id)));
+  document.querySelectorAll('.lg[data-id]').forEach(n =>
+    n.style.borderColor = ids.includes(+n.dataset.id) ? '#fff' : '');
+}
+
+function draw() {
+  const cv = $('#cv'); if (!cv.width) return;
+  const c = cv.getContext('2d'), els = DATA.elements, W = DATA.size[0], H = DATA.size[1];
+  const sx = cv.width / W, sy = cv.height / H;
+  c.clearRect(0, 0, cv.width, cv.height);
+  const ids = hover == null ? [] : (Array.isArray(hover) ? hover : [hover]);
+
+  if ($('#showBoxes').checked) {
+    els.slice().sort((a, b) => a.level - b.level).forEach(e => {
+      const [x, y, w, h] = e.box.map((v, i) => v * (i % 2 ? sy : sx));
+      const col = PAL[e.level % PAL.length];
+      const on = ids.includes(e.id);
+      c.strokeStyle = on ? '#fff' : col;
+      c.lineWidth = on ? 3 : (e.src === 'container' || e.src === 'fab' ? 2.5 : 1.5);
+      c.strokeRect(x, y, w, h);
+      if (on) { c.fillStyle = col + '33'; c.fillRect(x, y, w, h); }
+      const tag = `L${e.level} #${e.id} ${e.src}`;
+      c.font = '11px sans-serif';
+      const tw = c.measureText(tag).width + 8;
+      c.fillStyle = 'rgba(0,0,0,.78)'; c.fillRect(x, y, tw, 16);
+      c.fillStyle = col; c.fillText(tag, x + 4, y + 12);
+    });
+  }
+
+  if ($('#showDropped') && $('#showDropped').checked) {
+    (DATA.dropped || []).forEach(d => {
+      const [x, y, w, h] = d.box.map((v, i) => v * (i % 2 ? sy : sx));
+      const on = hoverDrop && hoverDrop.join(',') === d.box.join(',');
+      c.setLineDash([6, 4]);
+      c.strokeStyle = on ? '#fff' : 'rgba(150,150,150,.9)';
+      c.lineWidth = on ? 2.5 : 1.2;
+      c.strokeRect(x, y, w, h);
+      c.setLineDash([]);
+      if (on) { c.fillStyle = 'rgba(150,150,150,.18)'; c.fillRect(x, y, w, h); }
+    });
+  }
+
+  if ($('#showArrows').checked) {
+    const byId = Object.fromEntries(els.map(e => [e.id, e]));
+    DATA.relations.slice(0, 12).forEach(r => {
+      const a = byId[r.upper], b = byId[r.lower];
+      const p1 = [(a.box[0] + a.w / 2) * sx, (a.box[1] + a.h / 2) * sy];
+      const p2 = [(b.box[0] + b.w / 2) * sx, (b.box[1] + b.h / 2) * sy];
+      const on = ids.includes(r.upper) && ids.includes(r.lower);
+      c.strokeStyle = on ? '#fff' : 'rgba(255,255,255,.75)';
+      c.lineWidth = on ? 3 : 1.6;
+      c.beginPath(); c.moveTo(p1[0], p1[1]); c.lineTo(p2[0], p2[1]); c.stroke();
+      const ang = Math.atan2(p2[1] - p1[1], p2[0] - p1[0]), L = 11;
+      c.beginPath();
+      c.moveTo(p2[0], p2[1]);
+      c.lineTo(p2[0] - L * Math.cos(ang - .35), p2[1] - L * Math.sin(ang - .35));
+      c.lineTo(p2[0] - L * Math.cos(ang + .35), p2[1] - L * Math.sin(ang + .35));
+      c.closePath(); c.fillStyle = c.strokeStyle; c.fill();
+    });
+  }
+}
+
+window.addEventListener('resize', () => { sizeCanvas(); draw(); });
+boot();
+</script>
+</body>
+</html>

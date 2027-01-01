@@ -1,0 +1,247 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>单图层级 · 景深分层审阅</title>
+<style>
+  :root { --bg:#0d1117; --panel:#161b22; --line:#30363d; --fg:#e6edf3; --dim:#8b949e; --acc:#4f7cff; --hl:#ffd33d; }
+  * { box-sizing:border-box; }
+  html,body { margin:0; height:100%; background:var(--bg); color:var(--fg); overflow:hidden;
+    font:13px/1.55 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif; }
+  #app { display:grid; grid-template-columns:300px 1fr; height:100vh; }
+
+  aside { border-right:1px solid var(--line); display:flex; flex-direction:column; padding:12px; gap:8px; min-height:0; }
+  h1 { font-size:14px; margin:0; }
+  .rule { color:var(--dim); font-size:12px; }
+  .rule code { color:var(--fg); background:var(--panel); padding:0 4px; border-radius:3px; }
+  #dsl { flex:1; min-height:0; background:#0b0f14; color:#c9d1d9; border:1px solid var(--line);
+    border-radius:8px; padding:10px; font:12px/1.7 ui-monospace,Menlo,Consolas,monospace; resize:none; tab-size:2; }
+  #err { color:#f85149; font-size:12px; min-height:1.2em; white-space:pre-wrap; }
+  .bar { display:flex; gap:6px; align-items:center; flex-wrap:wrap; }
+  button { font:inherit; color:var(--fg); background:#21262d; border:1px solid var(--line); border-radius:6px; padding:4px 10px; cursor:pointer; }
+  button:hover { border-color:#484f58; }
+  #stat { color:var(--dim); margin-left:auto; font-variant-numeric:tabular-nums; }
+  .row { display:grid; grid-template-columns:56px 1fr 38px; gap:8px; align-items:center; }
+  .row label { color:var(--dim); font-size:12px; }
+  .row output { text-align:right; color:var(--dim); font-variant-numeric:tabular-nums; }
+  input[type=range] { width:100%; accent-color:var(--acc); }
+
+  main { display:grid; grid-template-rows:1fr 232px; min-width:0; min-height:0; }
+  #view { position:relative; min-height:0; }
+  #gl { width:100%; height:100%; display:block; cursor:grab; }
+  #tip { position:absolute; left:12px; top:10px; color:var(--dim); font-size:12px; pointer-events:none; }
+
+  #cmp { border-top:1px solid var(--line); background:var(--panel); padding:10px 12px; display:grid;
+    grid-template-columns:auto 1fr; gap:14px; min-height:0; }
+  #cmp h2 { font-size:12px; margin:0 0 6px; color:var(--dim); font-weight:600; }
+  #cmp h2 b { color:var(--fg); }
+  .refs { display:flex; gap:10px; }
+  .refs figure { margin:0; }
+  .refs img { height:170px; border-radius:6px; border:1px solid var(--line); display:block; }
+  .refs figcaption { font-size:11px; color:var(--dim); text-align:center; margin-top:3px; }
+  #strip { display:flex; gap:8px; overflow-x:auto; align-items:flex-start; padding-bottom:4px; }
+  #strip figure { margin:0; flex:0 0 auto; width:104px; cursor:pointer; }
+  #strip img { width:104px; height:104px; object-fit:contain; border-radius:6px; border:2px solid var(--line);
+    display:block; background:repeating-conic-gradient(#1c2128 0 25%,#161b22 0 50%) 0 0/12px 12px; }
+  #strip figcaption { font-size:11px; color:var(--dim); text-align:center; margin-top:3px; }
+  #strip figure.on img { border-color:var(--hl); }
+  #strip figure.on figcaption { color:var(--hl); }
+</style>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.188.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.188.0/examples/jsm/"}}</script>
+</head>
+<body>
+<div id="app">
+  <aside>
+    <h1>单图层级描述（可编辑）</h1>
+    <div class="rule">首行 = 原图 · 缩进行 = 图层 · <code>z=</code> 越大离相机越近</div>
+    <textarea id="dsl" spellcheck="false"></textarea>
+    <div id="err"></div>
+    <div class="row"><label>层间距</label><input id="gap" type="range" min="0" max="4" step="0.05" value="1.4"><output id="gapv">1.40</output></div>
+    <div class="row"><label>侧视</label><input id="yaw" type="range" min="-90" max="90" step="1" value="38"><output id="yawv">38°</output></div>
+    <div class="bar">
+      <button id="fit">重置视角</button>
+      <button id="reload">重新载入</button>
+      <span id="stat"></span>
+    </div>
+  </aside>
+
+  <main>
+    <div id="view">
+      <canvas id="gl"></canvas>
+      <div id="tip">拖拽旋转 · 滚轮缩放 · 悬停图层高亮（下方同步）</div>
+    </div>
+    <div id="cmp">
+      <div>
+        <h2>原图 / 深度图 <b>· 输入</b></h2>
+        <div class="refs">
+          <figure><img id="ref-src"><figcaption>原图</figcaption></figure>
+          <figure><img id="ref-depth"><figcaption>深度（亮=近）</figcaption></figure>
+        </div>
+      </div>
+      <div style="min-width:0">
+        <h2>分层结果 <b>· 输出</b>（按景深排序，近 → 远）</h2>
+        <div id="strip"></div>
+      </div>
+    </div>
+  </main>
+</div>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+const $ = (s) => document.querySelector(s);
+const asset = (p) => globalThis.__ASSETS?.[p] ?? p;
+
+// ── 解析：首行=原图(+可选深度图)，缩进行=图层 ──────────────
+function parse(txt) {
+  const src = { img: null, depth: null }, layers = [];
+  txt.split('\n').forEach((ln) => {
+    const t = ln.trim();
+    if (!t || t.startsWith('#')) return;
+    const w = t.split(/\s+/);
+    if (!/^\s/.test(ln)) {                       // 顶层：原图 / 深度图
+      w.forEach((x) => /depth\.png$/.test(x) ? (src.depth = x) : /-depth\.png$/.test(x) ? (src.depth = x) : /\.(jpe?g|png|webp)$/i.test(x) && (src.img = x));
+      return;
+    }
+    const L = { name: w[0], img: null, z: 0, info: {} };
+    w.slice(1).forEach((x) => {
+      const m = x.match(/^(\S+?)=(.*)$/);
+      if (m) { m[1] === 'z' ? (L.z = +m[2]) : (L.info[m[1]] = m[2]); }
+      else if (/\.(png|webp|jpe?g)$/i.test(x)) L.img = x;
+    });
+    layers.push(L);
+  });
+  layers.sort((a, b) => b.z - a.z);              // 近 → 远
+  return { src, layers };
+}
+
+// ── 文字精灵 ────────────────────────────────────────────
+function label(text, color = '#e6edf3') {
+  const c = document.createElement('canvas'), g = c.getContext('2d');
+  g.font = '30px sans-serif';
+  c.width = Math.ceil(g.measureText(text).width) + 20; c.height = 46;
+  g.font = '30px sans-serif'; g.fillStyle = color; g.textBaseline = 'middle'; g.fillText(text, 10, 24);
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c), depthWrite: false }));
+  return s.scale.set((c.width / 46) * 0.2, 0.2, 1), s;
+}
+
+// ── 场景 ────────────────────────────────────────────────
+const canvas = $('#gl');
+const S = new THREE.Scene(); S.background = new THREE.Color(0x0d1117);
+const R = new THREE.WebGLRenderer({ canvas, antialias: true });
+const C = new THREE.PerspectiveCamera(40, 1, 0.1, 999);
+const ctl = new OrbitControls(C, canvas);
+const root = new THREE.Group(); S.add(root);
+const loader = new THREE.TextureLoader();
+
+let cur = null, planes = [], hover = null, gap = 1.4, yaw = 38;
+
+function build(data) {
+  cur = data;
+  root.clear(); planes = [];
+  const W = 4, H = 4;
+  data.layers.forEach((L) => {
+    const mat = new THREE.MeshBasicMaterial({ transparent: true, side: THREE.DoubleSide, depthWrite: false });
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(W, H), mat);
+    loader.load(asset(L.img), (t) => { t.colorSpace = THREE.SRGBColorSpace; mat.map = t; mat.needsUpdate = true; });
+    const edge = new THREE.LineSegments(new THREE.EdgesGeometry(m.geometry),
+      new THREE.LineBasicMaterial({ color: 0x484f58 }));
+    m.add(edge);
+    const lab = label(`${L.name}  z=${L.z}`); lab.position.set(-W / 2 + 0.55, H / 2 + 0.16, 0);
+    m.add(lab);
+    m.userData = { L, edge, mat };
+    m.renderOrder = 10 - planes.length;           // 近层后画，避免透明排序错乱
+    root.add(m); planes.push(m);
+  });
+  layout();
+}
+
+function layout() {
+  if (!cur) return;
+  const n = planes.length;
+  planes.forEach((m, i) => {
+    m.position.set(0, 0, -(i / Math.max(1, n - 1)) * gap * (n - 1));   // 景深 → Z
+    m.userData.mat.opacity = 1;
+  });
+  $('#gapv').textContent = gap.toFixed(2);
+  $('#yawv').textContent = yaw + '°';
+  const span = gap * (n - 1);
+  const d = Math.max(6.5, (4 + span) * 1.4);
+  ctl.target.set(0, 0, -gap * (n - 1) / 2);
+  C.position.set(Math.sin(THREE.MathUtils.degToRad(yaw)) * d, 0.6, -gap * (n - 1) / 2 + Math.cos(THREE.MathUtils.degToRad(yaw)) * d);
+  ctl.update();
+}
+
+function setHover(p) {
+  if (hover === p) return;
+  if (hover) { hover.userData.edge.material.color.set(0x484f58); hover.scale.setScalar(1); }
+  hover = p;
+  if (p) { p.userData.edge.material.color.set(0xffd33d); p.scale.setScalar(1.04); }
+  const L = p ? p.userData.L : null;
+  document.querySelectorAll('#strip figure').forEach((f) => f.classList.toggle('on', L && f.dataset.name === L.name));
+}
+
+// ── 拾取 ────────────────────────────────────────────────
+const ray = new THREE.Raycaster(), ptr = new THREE.Vector2();
+canvas.addEventListener('pointermove', (e) => {
+  const b = canvas.getBoundingClientRect();
+  ptr.set(((e.clientX - b.left) / b.width) * 2 - 1, -((e.clientY - b.top) / b.height) * 2 + 1);
+  ray.setFromCamera(ptr, C);
+  const hit = ray.intersectObjects(planes, false)[0];
+  setHover(hit ? hit.object : null);
+  canvas.style.cursor = hit ? 'pointer' : 'grab';
+});
+canvas.addEventListener('pointerleave', () => setHover(null));
+
+// ── 对照区 ──────────────────────────────────────────────
+function buildRefs(data) {
+  $('#ref-src').src = asset(data.src.img || '');
+  $('#ref-depth').src = asset(data.src.depth || '');
+  const st = $('#strip'); st.innerHTML = '';
+  data.layers.forEach((L) => {
+    const f = document.createElement('figure');
+    f.dataset.name = L.name;
+    f.innerHTML = `<img src="${asset(L.img)}"><figcaption>${L.name} · z=${L.z}</figcaption>`;
+    st.appendChild(f);
+  });
+  st.onpointerover = (e) => {
+    const f = e.target.closest('figure');
+    setHover(f ? planes.find((p) => p.userData.L.name === f.dataset.name) : null);
+  };
+  st.onpointerleave = () => setHover(null);
+}
+
+function sync() {
+  let d;
+  try { d = parse($('#dsl').value); $('#err').textContent = ''; }
+  catch (e) { $('#err').textContent = '解析失败：' + e.message; return; }
+  if (!d.layers.length) { $('#err').textContent = '没有图层行（需缩进）'; return; }
+  build(d); buildRefs(d);
+  $('#stat').textContent = `${d.layers.length} 层`;
+}
+
+function resize() {
+  const w = canvas.clientWidth, h = canvas.clientHeight;
+  if (!w || !h) return;
+  R.setSize(w, h, false); C.aspect = w / h; C.updateProjectionMatrix();
+}
+new ResizeObserver(resize).observe(canvas);
+resize();
+R.setAnimationLoop(() => R.render(S, C));
+
+$('#dsl').addEventListener('input', sync);
+$('#gap').addEventListener('input', (e) => { gap = +e.target.value; layout(); });
+$('#yaw').addEventListener('input', (e) => { yaw = +e.target.value; layout(); });
+$('#fit').onclick = () => { gap = 1.4; yaw = 38; $('#gap').value = gap; $('#yaw').value = yaw; layout(); };
+$('#reload').onclick = load;
+
+async function load() {
+  try { $('#dsl').value = await (await fetch('layers.dsl?' + Date.now())).text(); sync(); }
+  catch (e) { $('#err').textContent = '载入 layers.dsl 失败：' + e.message; }
+}
+load();
+</script>
+</body>
+</html>

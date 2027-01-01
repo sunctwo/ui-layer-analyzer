@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>图片层级 · three.js 极简版</title>
+<style>html,body{margin:0;height:100%;overflow:hidden;background:#0d1117}</style>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.188.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.188.0/examples/jsm/"}}</script>
+</head>
+<body>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+// ── 画面描述：缩进=层级　*.jpg=图片　k=v=信息 ──────────────
+const D = `
+主图 img/main.jpg 价格=129 销量=2.3万
+  SKU img/sku-white.jpg 颜色=白色 库存=120
+  SKU img/sku-black.jpg 颜色=黑色 库存=8
+  细节 img/detail-stitch.jpg 材质=头层牛皮
+  细节 img/detail-sole.jpg 工艺=硫化
+  场景 img/scene-outdoor.jpg
+  场景 img/scene-indoor.jpg
+  买家秀 img/review-1.jpg 评分=5
+  买家秀 img/review-2.jpg 评分=4
+  规格 img/spec-size.jpg`;
+
+// ── 场景（4 行）──────────────────────────────────────────
+const S = new THREE.Scene();
+const R = new THREE.WebGLRenderer({ antialias: true });
+const C = new THREE.PerspectiveCamera(45, innerWidth / innerHeight, .1, 99);
+R.setSize(innerWidth, innerHeight); document.body.append(R.domElement);
+S.background = new THREE.Color(0x0d1117);
+C.position.set(0, 8, 30); new OrbitControls(C, R.domElement);
+
+// ── 文字 → 精灵 ─────────────────────────────────────────
+const label = (t) => {
+  const c = document.createElement('canvas'), g = c.getContext('2d');
+  g.font = '30px sans-serif'; c.width = g.measureText(t).width + 20; c.height = 46;
+  g.font = '30px sans-serif'; g.fillStyle = '#e6edf3'; g.textBaseline = 'middle'; g.fillText(t, 10, 24);
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c) }));
+  return s.scale.set(c.width / 46 * .42, .42, 1), s;
+};
+
+// ── 解析 + 摆放 ─────────────────────────────────────────
+const rows = D.split('\n').filter(l => l.trim())
+  .map(l => ({ d: l.match(/^ */)[0].length / 2, t: l.trim().split(/\s+/) }));
+const cnt = rows.reduce((a, r) => (a[r.d] = (a[r.d] || 0) + 1, a), {}), idx = {};
+
+rows.forEach((r, k) => {
+  const i = idx[r.d] = (idx[r.d] ?? -1) + 1;
+  const pic = r.t.find(w => /\.(jpe?g|png|webp)$/i.test(w));
+  const tex = new THREE.TextureLoader().load(pic); tex.colorSpace = THREE.SRGBColorSpace;
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(3, 3),
+    new THREE.MeshBasicMaterial({ map: tex, side: THREE.DoubleSide }));
+  m.position.set((i - (cnt[r.d] - 1) / 2) * 3.6, 0, -r.d * 5);   // 层级 → Z，同层 → X
+  m.add(label(r.t.filter(w => w !== pic).join('  ')).translateY(-1.95));
+  S.add(m);
+  const p = rows.slice(0, k).reverse().find(x => x.d === r.d - 1);  // 父节点
+  if (p) S.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints([p.m.position, m.position]),
+    new THREE.LineBasicMaterial({ color: 0x8b949e })));
+  r.m = m;
+});
+
+R.setAnimationLoop(() => R.render(S, C));
+addEventListener('resize', () => { R.setSize(innerWidth, innerHeight); C.aspect = innerWidth / innerHeight; C.updateProjectionMatrix(); });
+</script>
+</body>
+</html>
